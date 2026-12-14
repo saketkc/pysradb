@@ -669,9 +669,13 @@ class SRAweb(object):
             if retstart == 0:
                 results = response
             else:
-                result = response
-                for value in result:
-                    results.append(value)
+                # xmltodict returns a bare dict, not a list, for a page with
+                # a single record; iterating it would append its keys.
+                if not isinstance(response, list):
+                    response = [response]
+                if not isinstance(results, list):
+                    results = [results]
+                results.extend(response)
             time.sleep(self.sleep_time)
         return results
 
