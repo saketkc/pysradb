@@ -965,3 +965,53 @@ def test_unified_metadata_invalid_accession(sraweb_connection):
     """Test unified metadata() function with invalid accession type"""
     with pytest.raises(ValueError, match="Unsupported accession type"):
         sraweb_connection.metadata("INVALID123")
+
+
+def _efetch_page_xml(accessions):
+    packages = "".join(
+        f"<EXPERIMENT_PACKAGE><EXPERIMENT accession='{acc}'/></EXPERIMENT_PACKAGE>"
+        for acc in accessions
+    )
+    return f"<EXPERIMENT_PACKAGE_SET>{packages}</EXPERIMENT_PACKAGE_SET>"
+
+
+class _FakeResponse:
+    def __init__(self, text="", payload=None):
+        self.text = text
+        self._payload = payload
+        self.headers = {}
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("not json")
+        return self._payload
+
+
+def test_get_efetch_response_last_page_with_single_record(monkeypatch):
+    """A trailing page holding exactly one record must not be iterated as a dict"""
+    client = SRAweb(verbose=False)
+    client.sleep_time = 0
+    esearch = {
+        "esearchresult": {
+            "count": "501",
+            "querykey": "1",
+            "webenv": "env",
+            "retstart": "0",
+        }
+    }
+    pages = iter(
+        [
+            _FakeResponse(payload=esearch),
+            _FakeResponse(text=_efetch_page_xml([f"SRX{i}" for i in range(500)])),
+            _FakeResponse(text=_efetch_page_xml(["SRX500"])),
+        ]
+    )
+    monkeypatch.setattr(
+        client, "_send_retryable_request", lambda *args, **kwargs: next(pages)
+    )
+
+    results = client.get_efetch_response("sra", "PRJNA000000")
+
+    assert len(results) == 501
+    assert all(isinstance(record, dict) for record in results)
+    assert results[-1]["EXPERIMENT"]["@accession"] == "SRX500"
