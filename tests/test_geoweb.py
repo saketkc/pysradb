@@ -64,7 +64,7 @@ def mock_geo_listing(monkeypatch):
 
     calls = []
 
-    def fake_get(url):
+    def fake_get(url, **kwargs):
         calls.append(url)
         status, body = responses.pop(0)
         response = requests.Response()
@@ -139,3 +139,31 @@ def test_offline_empty_download_listing(mock_geo_listing):
     links, url = GEOweb().get_download_links("GSE1234")
     assert links == []
     assert calls == [url]
+
+
+def test_offline_parent_homepage(mock_geo_listing):
+    add, calls = mock_geo_listing
+    add(404, '<html><a href="/">Home</a>Not found</html>')
+    add(200, '<html><a href="/">Home</a>Unknown series</html>')
+    with pytest.raises(KeyError, match="GSE1234"):
+        GEOweb().get_download_links("GSE1234")
+    assert len(calls) == 2
+
+
+def test_offline_parent_timeout(monkeypatch):
+    calls = []
+
+    def fake_get(url, timeout=None):
+        calls.append(url)
+        if url.endswith("/suppl/"):
+            response = requests.Response()
+            response.status_code = 404
+            response.url = url
+            return response
+        assert timeout is not None and timeout > 0
+        raise requests.Timeout("parent lookup timed out")
+
+    monkeypatch.setattr("pysradb.geoweb.requests.get", fake_get)
+    with pytest.raises(requests.Timeout, match="parent lookup timed out"):
+        GEOweb().get_download_links("GSE1234")
+    assert len(calls) == 2

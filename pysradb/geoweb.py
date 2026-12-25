@@ -51,6 +51,8 @@ class GEOweb(object):
             The GEO series directory cannot be found.
         requests.HTTPError
             Another HTTP error occurred while checking the directories.
+        requests.Timeout
+            The fallback series directory lookup timed out.
         """
         prefix = gse[:-3]
         series_url = f"https://ftp.ncbi.nlm.nih.gov/geo/series/{prefix}nnn/{gse}/"
@@ -61,12 +63,17 @@ class GEOweb(object):
         # Only check the parent directory on a 404 to avoid an extra request
         # for the normal case.
         if response.status_code == 404:
-            series_response = requests.get(series_url)
+            series_response = requests.get(series_url, timeout=20)
             if series_response.status_code == 404:
                 raise KeyError(
                     f"The GEO FTP series directory for {gse} is unavailable."
                 )
             series_response.raise_for_status()
+            # Apply the same legacy homepage check as for the supplementary URL.
+            if series_response.content and html.fromstring(
+                series_response.content
+            ).xpath('//a[@href="/"]'):
+                raise KeyError(f"The provided GEO ID {gse} does not exist.")
             raise FileNotFoundError(
                 f"No downloadable supplementary files are available for GEO ID {gse}."
             )
