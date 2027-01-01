@@ -41,10 +41,45 @@ class GEOweb(object):
         -------
         links: list
                List of all valid downloadable links present for a GEO ID
+
+        Raises
+        ------
+        FileNotFoundError
+            The GEO series directory is available, but its supplementary
+            directory is not.
+        KeyError
+            The GEO series directory cannot be found.
+        requests.HTTPError
+            Another HTTP error occurred while checking the directories.
+        requests.Timeout
+            The fallback series directory lookup timed out.
         """
         prefix = gse[:-3]
-        url = f"https://ftp.ncbi.nlm.nih.gov/geo/series/{prefix}nnn/{gse}/suppl/"
-        link_objects = html.fromstring(requests.get(url).content).xpath("//a")
+        series_url = f"https://ftp.ncbi.nlm.nih.gov/geo/series/{prefix}nnn/{gse}/"
+        url = f"{series_url}suppl/"
+        response = requests.get(url)
+
+        # A missing supplementary directory does not imply a missing series.
+        # Only check the parent directory on a 404 to avoid an extra request
+        # for the normal case.
+        if response.status_code == 404:
+            series_response = requests.get(series_url, timeout=20)
+            if series_response.status_code == 404:
+                raise KeyError(
+                    f"The GEO FTP series directory for {gse} is unavailable."
+                )
+            series_response.raise_for_status()
+            # Apply the same legacy homepage check as for the supplementary URL.
+            if series_response.content and html.fromstring(
+                series_response.content
+            ).xpath('//a[@href="/"]'):
+                raise KeyError(f"The provided GEO ID {gse} does not exist.")
+            raise FileNotFoundError(
+                f"No downloadable supplementary files are available for GEO ID {gse}."
+            )
+
+        response.raise_for_status()
+        link_objects = html.fromstring(response.content).xpath("//a")
         links = [i.attrib["href"] for i in link_objects]
         # remove vulnerability link
         links = [
@@ -52,8 +87,7 @@ class GEOweb(object):
             for link in links
             if link != "https://www.hhs.gov/vulnerability-disclosure-policy/index.html"
         ]
-        # Check if returned results are a valid page - a link to the
-        # home page only exists where the GSE ID dow not exist
+        # Retain the existing check for a home page returned with HTTP 200.
         if "/" in links:
             raise KeyError(f"The provided GEO ID {gse} does not exist.")
 
